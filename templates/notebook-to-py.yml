@@ -1,0 +1,76 @@
+name: Mirror notebooks to .py
+
+# Lives on the `notebooks` branch (GitHub runs the workflow file from the pushed branch).
+# Writes .py mirrors to the `artifacts` branch, which the Snowflake workspace never syncs.
+on:
+  push:
+    branches: [notebooks]
+    paths: ['**.ipynb']
+  workflow_dispatch:
+
+env:
+  ARTIFACT_BRANCH: artifacts
+  ARTIFACT_DIR: py
+
+permissions:
+  contents: write
+
+concurrency:
+  group: notebook-to-py
+  cancel-in-progress: false
+
+jobs:
+  convert:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout notebooks
+        uses: actions/checkout@v4
+        with:
+          path: src
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install jupytext
+        run: pip install jupytext
+
+      - name: Prepare artifacts branch checkout
+        run: |
+          git clone --no-checkout "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" target
+          cd target
+          if git ls-remote --exit-code --heads origin "$ARTIFACT_BRANCH" >/dev/null; then
+            git checkout "$ARTIFACT_BRANCH"
+          else
+            git checkout --orphan "$ARTIFACT_BRANCH"
+            git rm -rf . >/dev/null 2>&1 || true
+          fi
+
+      - name: Convert .ipynb -> .py
+        run: |
+          out="$PWD/target/$ARTIFACT_DIR"
+          rm -rf "$out"; mkdir -p "$out"
+          cd src
+          count=0
+          while IFS= read -r -d '' nb; do
+            rel="${nb#./}"
+            dest="$out/${rel%.ipynb}.py"
+            mkdir -p "$(dirname "$dest")"
+            jupytext --to py:percent --opt comment_magics=true \
+              --update-metadata '{"jupytext": null}' --output "$dest" "$nb" >/dev/null
+            count=$((count + 1))
+          done < <(find . -type f -name '*.ipynb' -not -path './.git/*' -not -path '*/.ipynb_checkpoints/*' -print0)
+          echo "Converted $count notebook(s)"
+
+      - name: Commit and push artifacts
+        working-directory: target
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A "$ARTIFACT_DIR"
+          if git diff --cached --quiet; then
+            echo "No changes in .py artifacts."
+            exit 0
+          fi
+          git commit -m "chore: sync .py artifacts from notebooks@${GITHUB_SHA::7}"
+          git push origin "HEAD:${ARTIFACT_BRANCH}"
