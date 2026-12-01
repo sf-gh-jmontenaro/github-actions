@@ -1,0 +1,60 @@
+name: Mirror notebooks to .py
+
+# Fires only on the notebooks-only branch (the one a Snowflake Git workspace syncs).
+# The .py mirrors are committed to a DIFFERENT branch, so the workspace never sees them.
+on:
+  push:
+    branches: [notebooks]
+    paths: ['**.ipynb']
+  workflow_dispatch:
+
+env:
+  SOURCE_BRANCH: notebooks     # source of truth: .ipynb only
+  TARGET_BRANCH: main          # receives the .py artifacts
+  ARTIFACT_DIR: artifacts/py   # directory on TARGET_BRANCH
+
+permissions:
+  contents: write
+
+concurrency:
+  group: notebook-to-py
+  cancel-in-progress: false
+
+jobs:
+  convert:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout notebooks (source)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_BRANCH }}
+          path: src
+
+      - name: Checkout target branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TARGET_BRANCH }}
+          path: target
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install jupytext
+        run: pip install jupytext
+
+      - name: Convert .ipynb -> .py
+        run: bash target/scripts/convert_notebooks.sh src "target/${ARTIFACT_DIR}"
+
+      - name: Commit and push artifacts
+        working-directory: target
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A "${ARTIFACT_DIR}"
+          if git diff --cached --quiet; then
+            echo "No changes in .py artifacts."
+            exit 0
+          fi
+          git commit -m "chore: sync notebook .py artifacts from ${SOURCE_BRANCH}@${GITHUB_SHA::7}"
+          git push origin "HEAD:${TARGET_BRANCH}"
