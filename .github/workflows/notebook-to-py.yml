@@ -1,14 +1,15 @@
 name: Mirror notebooks to .py
 
-# Lives on the `notebooks` branch (GitHub runs the workflow file from the pushed branch).
-# Writes .py mirrors to the `artifacts` branch, which the Snowflake workspace never syncs.
+# On push to main, converts notebooks/**.ipynb to percent-format .py files and
+# commits them to the `artifacts` branch (created on first run).
 on:
   push:
-    branches: [notebooks]
-    paths: ['**.ipynb']
+    branches: [main]
+    paths: ['notebooks/**.ipynb']
   workflow_dispatch:
 
 env:
+  NOTEBOOK_DIR: notebooks
   ARTIFACT_BRANCH: artifacts
   ARTIFACT_DIR: py
 
@@ -23,7 +24,7 @@ jobs:
   convert:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout notebooks
+      - name: Checkout source
         uses: actions/checkout@v4
         with:
           path: src
@@ -50,7 +51,7 @@ jobs:
         run: |
           out="$PWD/target/$ARTIFACT_DIR"
           rm -rf "$out"; mkdir -p "$out"
-          cd src
+          cd "src/$NOTEBOOK_DIR"
           count=0
           while IFS= read -r -d '' nb; do
             rel="${nb#./}"
@@ -58,7 +59,7 @@ jobs:
             mkdir -p "$(dirname "$dest")"
             jupytext --to py:percent --opt comment_magics=true --output "$dest" "$nb" >/dev/null
             count=$((count + 1))
-          done < <(find . -type f -name '*.ipynb' -not -path './.git/*' -not -path '*/.ipynb_checkpoints/*' -print0)
+          done < <(find . -type f -name '*.ipynb' -not -path '*/.ipynb_checkpoints/*' -print0)
           echo "Converted $count notebook(s)"
 
       - name: Commit and push artifacts
@@ -71,5 +72,5 @@ jobs:
             echo "No changes in .py artifacts."
             exit 0
           fi
-          git commit -m "chore: sync .py artifacts from notebooks@${GITHUB_SHA::7}"
+          git commit -m "chore: sync .py artifacts from main@${GITHUB_SHA::7}"
           git push origin "HEAD:${ARTIFACT_BRANCH}"
