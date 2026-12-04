@@ -57,7 +57,7 @@ jobs:
             rel="${nb#./}"
             dest="$out/${rel%.ipynb}.py"
             mkdir -p "$(dirname "$dest")"
-            jupytext --to py:percent --opt comment_magics=true --output "$dest" "$nb" >/dev/null
+            jupytext --to py:percent --opt comment_magics=true --opt notebook_metadata_filter=-all --output "$dest" "$nb" >/dev/null
             count=$((count + 1))
           done < <(find . -type f -name '*.ipynb' -not -path '*/.ipynb_checkpoints/*' -print0)
           echo "Converted $count notebook(s)"
